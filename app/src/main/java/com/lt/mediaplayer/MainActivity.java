@@ -40,8 +40,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setStatusBarColor(android.graphics.Color.rgb(16,21,37));
-        getWindow().setNavigationBarColor(android.graphics.Color.rgb(16,21,37));
+        getWindow().setStatusBarColor(android.graphics.Color.rgb(16, 21, 37));
+        getWindow().setNavigationBarColor(android.graphics.Color.rgb(16, 21, 37));
 
         webView = new WebView(this);
         setContentView(webView);
@@ -72,10 +72,10 @@ public class MainActivity extends Activity {
                 filePathCallback = callback;
 
                 String mimeType = "*/*";
-                String[] types = params.getAcceptTypes();
+                String[] acceptTypes = params.getAcceptTypes();
 
-                if (types != null) {
-                    for (String type : types) {
+                if (acceptTypes != null) {
+                    for (String type : acceptTypes) {
                         if (type != null && type.contains("video")) {
                             mimeType = "video/*";
                             break;
@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.setBackgroundColor(android.graphics.Color.rgb(16,21,37));
+        webView.setBackgroundColor(android.graphics.Color.rgb(16, 21, 37));
         webView.loadUrl("file:///android_asset/index.html");
 
         requestVideoPermission();
@@ -112,6 +112,8 @@ public class MainActivity extends Activity {
     private void requestVideoPermission() {
         if (Build.VERSION.SDK_INT >= 34) {
             if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    != PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
                     != PackageManager.PERMISSION_GRANTED) {
 
                 requestPermissions(new String[]{
@@ -151,6 +153,7 @@ public class MainActivity extends Activity {
             return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
                     == PackageManager.PERMISSION_GRANTED;
         }
+
         return true;
     }
 
@@ -182,11 +185,16 @@ public class MainActivity extends Activity {
 
                 if (cursor != null) {
                     int idColumn = cursor.getColumnIndexOrThrow(
-                        MediaStore.Video.Media._ID);
+                        MediaStore.Video.Media._ID
+                    );
+
                     int nameColumn = cursor.getColumnIndexOrThrow(
-                        MediaStore.Video.Media.DISPLAY_NAME);
+                        MediaStore.Video.Media.DISPLAY_NAME
+                    );
+
                     int durationColumn = cursor.getColumnIndexOrThrow(
-                        MediaStore.Video.Media.DURATION);
+                        MediaStore.Video.Media.DURATION
+                    );
 
                     while (cursor.moveToNext()) {
                         long id = cursor.getLong(idColumn);
@@ -202,32 +210,33 @@ public class MainActivity extends Activity {
                         item.put("name", name);
                         item.put("uri", videoUri.toString());
                         item.put("duration", duration);
-                        item.put("thumbnail", getThumbnail(id));
+                        item.put("thumbnail", getThumbnail(id, videoUri));
 
                         list.put(item);
                     }
                 }
+
             } catch (Exception e) {
                 e.printStackTrace();
             } finally {
-                if (cursor != null) cursor.close();
+                if (cursor != null) {
+                    cursor.close();
+                }
             }
 
             return list.toString();
         }
 
-        private String getThumbnail(long id) {
+        private String getThumbnail(long id, Uri videoUri) {
             Bitmap bitmap = null;
 
             try {
-                Uri uri = Uri.withAppendedPath(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    String.valueOf(id)
-                );
-
                 if (Build.VERSION.SDK_INT >= 29) {
                     bitmap = getContentResolver().loadThumbnail(
-                        uri, new Size(240, 135), null);
+                        videoUri,
+                        new Size(240, 135),
+                        null
+                    );
                 } else {
                     bitmap = MediaStore.Video.Thumbnails.getThumbnail(
                         getContentResolver(),
@@ -237,10 +246,17 @@ public class MainActivity extends Activity {
                     );
                 }
 
-                if (bitmap == null) return "";
+                if (bitmap == null) {
+                    return "";
+                }
 
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 65, output);
+
+                bitmap.compress(
+                    Bitmap.CompressFormat.JPEG,
+                    65,
+                    output
+                );
 
                 return "data:image/jpeg;base64," +
                     android.util.Base64.encodeToString(
@@ -251,7 +267,9 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "";
             } finally {
-                if (bitmap != null) bitmap.recycle();
+                if (bitmap != null) {
+                    bitmap.recycle();
+                }
             }
         }
 
@@ -268,10 +286,12 @@ public class MainActivity extends Activity {
 
                 if (enabled) {
                     getWindow().addFlags(
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        WindowManager.LayoutParams.FLAG_FULLSCREEN
+                    );
                 } else {
                     getWindow().clearFlags(
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        WindowManager.LayoutParams.FLAG_FULLSCREEN
+                    );
                 }
             });
         }
@@ -283,7 +303,11 @@ public class MainActivity extends Activity {
             String[] permissions,
             int[] grantResults) {
 
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        );
 
         if (requestCode == VIDEO_PERMISSION_REQUEST && webView != null) {
             webView.post(() -> webView.evaluateJavascript(
@@ -294,7 +318,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data) {
+
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == FILE_CHOOSER_REQUEST && filePathCallback != null) {
@@ -309,6 +337,7 @@ public class MainActivity extends Activity {
                     for (int i = 0; i < clipData.getItemCount(); i++) {
                         results[i] = clipData.getItemAt(i).getUri();
                     }
+
                 } else if (data.getData() != null) {
                     results = new Uri[]{data.getData()};
                 }
@@ -323,8 +352,14 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (isLandscape) {
             isLandscape = false;
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+
+            setRequestedOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            );
+
+            getWindow().clearFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+            );
 
             if (webView != null) {
                 webView.evaluateJavascript(
@@ -332,6 +367,7 @@ public class MainActivity extends Activity {
                     null
                 );
             }
+
             return;
         }
 
