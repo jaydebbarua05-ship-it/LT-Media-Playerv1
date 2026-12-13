@@ -2,28 +2,34 @@ package com.lt.mediaplayer;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentUris;
 import android.content.Intent;
-import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.util.Base64;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
-import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
-import android.util.Size;
+import android.widget.Toast;
 
+import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.MediaItem;
-import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 
@@ -34,385 +40,380 @@ import java.io.ByteArrayOutputStream;
 
 public class MainActivity extends Activity {
 
-    private static final int FILE_CHOOSER_REQUEST = 4102;
-    private static final int VIDEO_PERMISSION_REQUEST = 4103;
-    private static final int NATIVE_VIDEO_PICKER_REQUEST = 4104;
+    private static final int REQUEST_MEDIA_PERMISSION = 201;
 
-    private FrameLayout rootLayout;
     private WebView webView;
+    private FrameLayout rootLayout;
+    private FrameLayout playerLayout;
     private PlayerView playerView;
     private ExoPlayer exoPlayer;
-    private ValueCallback<Uri[]> filePathCallback;
+    private Button zoomButton;
 
-    private boolean nativePlayerOpen = false;
-    private int previousOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-    private int previousSystemUiVisibility = 0;
-    private int previousWindowFlags = 0;
+    private boolean playerOpen = false;
+    private boolean landscape = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(android.graphics.Color.BLACK);
         setContentView(rootLayout);
 
+        setupWebView();
+
+        if (hasVideoPermission()) {
+            loadDeviceVideosIfNeeded();
+        } else {
+            requestVideoPermission();
+        }
+
+        handleIncomingVideo(getIntent());
+    }
+
+    private void setupWebView() {
         webView = new WebView(this);
-        rootLayout.addView(webView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setLoadWithOverviewMode(true);
-        settings.setUseWideViewPort(true);
 
-        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
         webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView view,
-                    ValueCallback<Uri[]> callback,
-                    FileChooserParams params) {
-                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
-                filePathCallback = callback;
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
-                String mimeType = "*/*";
-                String[] types = params.getAcceptTypes();
-                if (types != null) {
-                    for (String type : types) {
-                        if (type != null && type.startsWith("audio/")) {
-                            mimeType = "audio/*";
-                            break;
-                        }
-                    }
-                }
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
 
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType(mimeType);
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try {
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
-                    return true;
-                } catch (Exception e) {
-                    filePathCallback = null;
-                    callback.onReceiveValue(null);
-                    return false;
-                }
-            }
-        });
-
-        webView.setBackgroundColor(android.graphics.Color.rgb(16, 21, 37));
         webView.loadUrl("file:///android_asset/index.html");
-
-        requestVideoPermission();
-
-        if (hasVideoPermission()) {
-            webView.postDelayed(() -> loadDeviceVideosInWebView(), 350);
-        }
     }
 
-    private void loadDeviceVideosInWebView() {
-        if (webView != null) {
-            webView.evaluateJavascript(
-                    "if(window.loadDeviceVideos){window.loadDeviceVideos();}", null);
+    private boolean hasVideoPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO)
+                    == PackageManager.PERMISSION_GRANTED;
+        } else {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE)
+                    == PackageManager.PERMISSION_GRANTED;
         }
     }
 
     private void requestVideoPermission() {
-        if (Build.VERSION.SDK_INT >= 34) {
-            boolean full = checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
-                    == PackageManager.PERMISSION_GRANTED;
-            boolean selected = checkSelfPermission(
-                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-                    == PackageManager.PERMISSION_GRANTED;
-            if (!full && !selected) {
-                requestPermissions(new String[]{
-                        Manifest.permission.READ_MEDIA_VIDEO,
-                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-                }, VIDEO_PERMISSION_REQUEST);
-            }
-        } else if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
-                    != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.READ_MEDIA_VIDEO},
-                        VIDEO_PERMISSION_REQUEST);
-            }
-        } else if (Build.VERSION.SDK_INT >= 23) {
-            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
-                    != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
-                        VIDEO_PERMISSION_REQUEST);
+        String permission = Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.READ_MEDIA_VIDEO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
+
+        ActivityCompat.requestPermissions(this,
+                new String[]{permission}, REQUEST_MEDIA_PERMISSION);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == REQUEST_MEDIA_PERMISSION) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                loadDeviceVideosIfNeeded();
+            } else {
+                Toast.makeText(this, "वीडियो दिखाने के लिए अनुमति दें।", Toast.LENGTH_LONG).show();
             }
         }
     }
 
-    private boolean hasVideoPermission() {
-        if (Build.VERSION.SDK_INT >= 34) {
-            return checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
-                    == PackageManager.PERMISSION_GRANTED
-                    || checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-                    == PackageManager.PERMISSION_GRANTED;
-        } else if (Build.VERSION.SDK_INT >= 33) {
-            return checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
-                    == PackageManager.PERMISSION_GRANTED;
-        } else if (Build.VERSION.SDK_INT >= 23) {
-            return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
-                    == PackageManager.PERMISSION_GRANTED;
+    private void loadDeviceVideosIfNeeded() {
+        if (webView != null) {
+            webView.postDelayed(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("if(window.loadDeviceVideos){loadDeviceVideos();}", null);
+                }
+            }, 350);
         }
-        return true;
     }
 
-    // Open Android's document picker; the selected URI is played by Media3, not WebView.
-    private void openNativeVideoPicker() {
-        runOnUiThread(() -> {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("video/*");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            try {
-                startActivityForResult(intent, NATIVE_VIDEO_PICKER_REQUEST);
-            } catch (Exception e) {
-                e.printStackTrace();
+    private JSONArray getVideos() {
+        JSONArray result = new JSONArray();
+
+        if (!hasVideoPermission()) return result;
+
+        Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        String[] projection = {
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.DURATION
+        };
+        String sortOrder = MediaStore.Video.Media.DATE_ADDED + " DESC";
+
+        try (Cursor cursor = getContentResolver().query(
+                collection, projection, null, null, sortOrder)) {
+
+            if (cursor != null) {
+                int idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID);
+                int nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
+                int durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION);
+
+                while (cursor.moveToNext()) {
+                    long id = cursor.getLong(idColumn);
+                    String name = cursor.getString(nameColumn);
+                    long durationMs = cursor.getLong(durationColumn);
+                    Uri videoUri = ContentUris.withAppendedId(collection, id);
+
+                    JSONObject item = new JSONObject();
+                    item.put("uri", videoUri.toString());
+                    item.put("name", name == null ? "Video" : name);
+                    item.put("duration", durationMs / 1000L);
+                    item.put("thumbnail", getThumbnailBase64(videoUri, id));
+                    result.put(item);
+                }
             }
-        });
+        } catch (Exception e) {
+            android.util.Log.e("LTMediaPlayer", "Video query failed", e);
+        }
+
+        return result;
+    }
+
+    private String getThumbnailBase64(Uri videoUri, long id) {
+        Bitmap bitmap = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                bitmap = getContentResolver().loadThumbnail(
+                        videoUri, new android.util.Size(320, 200), null);
+            } else {
+                bitmap = MediaStore.Video.Thumbnails.getThumbnail(
+                        getContentResolver(), id,
+                        MediaStore.Video.Thumbnails.MINI_KIND, null);
+            }
+
+            if (bitmap == null) return "";
+
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 68, output);
+            return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+        }
     }
 
     private void playNativeVideo(String uriString, String title) {
-        runOnUiThread(() -> {
-            Uri uri;
-            try {
-                uri = Uri.parse(uriString);
-                if (uri == null) return;
+        if (uriString == null || uriString.trim().isEmpty()) {
+            Toast.makeText(this, "वीडियो का पता नहीं मिला।", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
-                // Save the current window/orientation state only when entering the player.
-                if (!nativePlayerOpen) {
-                    previousOrientation = getRequestedOrientation();
-                    previousSystemUiVisibility =
-                            getWindow().getDecorView().getSystemUiVisibility();
-                    previousWindowFlags = getWindow().getAttributes().flags;
-                }
-
-                releasePlayerOnly();
-
-                webView.setVisibility(View.GONE);
-                exoPlayer = new ExoPlayer.Builder(this).build();
-                playerView = new PlayerView(this);
-                playerView.setPlayer(exoPlayer);
-                playerView.setUseController(true);
-                playerView.setControllerAutoShow(true);
-                playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
-                playerView.setKeepContentOnPlayerReset(true);
-                playerView.setBackgroundColor(android.graphics.Color.BLACK);
-                playerView.setResizeMode(
-                        androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
-
-                rootLayout.addView(playerView, new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
-
-                nativePlayerOpen = true;
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                getWindow().getDecorView().setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-
-                exoPlayer.setMediaItem(MediaItem.fromUri(uri));
-                exoPlayer.prepare();
-                exoPlayer.play();
-                playerView.setContentDescription(title == null ? "Video Player" : title);
-
-            } catch (Exception e) {
-                e.printStackTrace();
-                closeNativePlayer();
-            }
-        });
+        try {
+            openNativePlayer(Uri.parse(uriString));
+        } catch (Exception e) {
+            Toast.makeText(this, "वीडियो नहीं खुल पाया।", Toast.LENGTH_LONG).show();
+        }
     }
 
-    private void releasePlayerOnly() {
+    private void openNativePlayer(Uri uri) {
+        if (uri == null) return;
+
+        releasePlayer();
+        landscape = false;
+        playerOpen = true;
+
+        // हर वीडियो पहले Portrait में खुलेगा।
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        showSystemBars();
+
+        playerLayout = new FrameLayout(this);
+        playerLayout.setBackgroundColor(android.graphics.Color.BLACK);
+
+        playerView = new PlayerView(this);
+        playerView.setUseController(true);
+        playerView.setControllerAutoShow(true);
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+
+        playerLayout.addView(playerView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        // यही एक Zoom बटन Portrait/Landscape दोनों के लिए toggle होगा।
+        zoomButton = new Button(this);
+        zoomButton.setText("⛶ Zoom");
+        zoomButton.setTextColor(android.graphics.Color.WHITE);
+        zoomButton.setTextSize(13);
+        zoomButton.setAllCaps(false);
+        zoomButton.setBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(0xDD263653));
+        zoomButton.setOnClickListener(v -> toggleZoom());
+
+        FrameLayout.LayoutParams zoomParams = new FrameLayout.LayoutParams(
+                dp(104), dp(48), Gravity.BOTTOM | Gravity.END);
+        zoomParams.setMargins(0, 0, dp(16), dp(76));
+        playerLayout.addView(zoomButton, zoomParams);
+
+        rootLayout.removeAllViews();
+        rootLayout.addView(playerLayout, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        exoPlayer = new ExoPlayer.Builder(this).build();
+        playerView.setPlayer(exoPlayer);
+        exoPlayer.setMediaItem(MediaItem.fromUri(uri));
+        exoPlayer.prepare();
+        exoPlayer.play();
+    }
+
+    private void toggleZoom() {
+        if (!playerOpen) return;
+
+        landscape = !landscape;
+
+        if (landscape) {
+            // Landscape + पूरी स्क्रीन: Status bar और Navigation bar छिपेंगी।
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            hideSystemBars();
+            if (zoomButton != null) zoomButton.setText("⛶ Portrait");
+        } else {
+            // उसी बटन से वापस Portrait और सामान्य system bars।
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showSystemBars();
+            if (zoomButton != null) zoomButton.setText("⛶ Zoom");
+        }
+
+        if (playerLayout != null) {
+            playerLayout.requestLayout();
+            playerLayout.post(this::applyCurrentScreenMode);
+        }
+    }
+
+    private void applyCurrentScreenMode() {
+        if (!playerOpen) return;
+        if (landscape) hideSystemBars();
+        else showSystemBars();
+    }
+
+    private void hideSystemBars() {
+        final View decor = getWindow().getDecorView();
+        int flags = View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+
+        decor.setSystemUiVisibility(flags);
+        decor.post(() -> decor.setSystemUiVisibility(flags));
+    }
+
+    private void showSystemBars() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyCurrentScreenMode();
+        if (playerLayout != null) playerLayout.requestLayout();
+    }
+
+    private void closeNativePlayer() {
+        if (!playerOpen) return;
+
+        releasePlayer();
+        playerOpen = false;
+        landscape = false;
+
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        showSystemBars();
+
+        rootLayout.removeAllViews();
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        loadDeviceVideosIfNeeded();
+    }
+
+    private void releasePlayer() {
         if (playerView != null) {
             playerView.setPlayer(null);
-            rootLayout.removeView(playerView);
             playerView = null;
         }
         if (exoPlayer != null) {
             exoPlayer.release();
             exoPlayer = null;
         }
+        zoomButton = null;
+        playerLayout = null;
     }
 
-    private void closeNativePlayer() {
-        if (!nativePlayerOpen) return;
+    private void handleIncomingVideo(Intent intent) {
+        if (intent == null) return;
 
-        releasePlayerOnly();
-        nativePlayerOpen = false;
-
-        getWindow().getDecorView().setSystemUiVisibility(previousSystemUiVisibility);
-        WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.flags = (lp.flags & ~WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                | (previousWindowFlags & WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        getWindow().setAttributes(lp);
-
-        setRequestedOrientation(previousOrientation);
-
-        if (webView != null) {
-            webView.setVisibility(View.VISIBLE);
-            webView.post(() -> loadDeviceVideosInWebView());
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+            Uri uri = intent.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, intent.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+            } catch (Exception ignored) {
+                // Temporary read permission may still be valid for this launch.
+            }
+            openNativePlayer(uri);
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingVideo(intent);
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private class AndroidBridge {
         @JavascriptInterface
-        public void playNativeVideo(String uri, String title) {
-            if (uri != null && !uri.trim().isEmpty()) {
-                MainActivity.this.playNativeVideo(uri, title);
-            }
-        }
-
-        @JavascriptInterface
-        public void openNativeVideoPicker() {
-            MainActivity.this.openNativeVideoPicker();
-        }
-
-        @JavascriptInterface
         public String getVideosJson() {
-            if (!hasVideoPermission()) return "[]";
-
-            JSONArray list = new JSONArray();
-            Cursor cursor = null;
-            try {
-                String[] projection = {
-                        MediaStore.Video.Media._ID,
-                        MediaStore.Video.Media.DISPLAY_NAME,
-                        MediaStore.Video.Media.DURATION
-                };
-                cursor = getContentResolver().query(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        projection, null, null,
-                        MediaStore.Video.Media.DATE_ADDED + " DESC");
-
-                if (cursor != null) {
-                    int idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID);
-                    int nameCol = cursor.getColumnIndexOrThrow(
-                            MediaStore.Video.Media.DISPLAY_NAME);
-                    int durationCol = cursor.getColumnIndexOrThrow(
-                            MediaStore.Video.Media.DURATION);
-
-                    while (cursor.moveToNext()) {
-                        long id = cursor.getLong(idCol);
-                        String name = cursor.getString(nameCol);
-                        long duration = cursor.getLong(durationCol);
-                        Uri videoUri = Uri.withAppendedPath(
-                                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                                String.valueOf(id));
-
-                        JSONObject item = new JSONObject();
-                        item.put("name", name == null ? "Video" : name);
-                        item.put("uri", videoUri.toString());
-                        item.put("duration", duration);
-                        item.put("thumbnail", getThumbnail(id, videoUri));
-                        list.put(item);
-                    }
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            } finally {
-                if (cursor != null) cursor.close();
-            }
-            return list.toString();
+            return getVideos().toString();
         }
 
-        private String getThumbnail(long id, Uri videoUri) {
-            Bitmap bitmap = null;
-            try {
-                if (Build.VERSION.SDK_INT >= 29) {
-                    bitmap = getContentResolver().loadThumbnail(
-                            videoUri, new Size(240, 135), null);
-                } else {
-                    bitmap = MediaStore.Video.Thumbnails.getThumbnail(
-                            getContentResolver(), id,
-                            MediaStore.Video.Thumbnails.MINI_KIND, null);
-                }
-                if (bitmap == null) return "";
-
-                ByteArrayOutputStream output = new ByteArrayOutputStream();
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 65, output);
-                return "data:image/jpeg;base64," + android.util.Base64.encodeToString(
-                        output.toByteArray(), android.util.Base64.NO_WRAP);
-            } catch (Exception e) {
-                return "";
-            } finally {
-                if (bitmap != null) bitmap.recycle();
-            }
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode,
-            String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == VIDEO_PERMISSION_REQUEST) {
-            loadDeviceVideosInWebView();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (requestCode == NATIVE_VIDEO_PICKER_REQUEST) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                Uri uri = data.getData();
-                try {
-                    getContentResolver().takePersistableUriPermission(
-                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Exception ignored) {
-                    // Some document providers do not offer persistable grants.
-                }
-                playNativeVideo(uri.toString(), "Video");
-            }
-            return;
-        }
-
-        if (requestCode == FILE_CHOOSER_REQUEST && filePathCallback != null) {
-            Uri[] results = null;
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                results = new Uri[]{data.getData()};
-            }
-            filePathCallback.onReceiveValue(results);
-            filePathCallback = null;
+        @JavascriptInterface
+        public void playNativeVideo(String uri, String title) {
+            runOnUiThread(() -> MainActivity.this.playNativeVideo(uri, title));
         }
     }
 
     @Override
     public void onBackPressed() {
-        if (nativePlayerOpen) {
+        if (playerOpen) {
             closeNativePlayer();
             return;
         }
-        super.onBackPressed();
+
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override
     protected void onDestroy() {
-        if (filePathCallback != null) {
-            filePathCallback.onReceiveValue(null);
-            filePathCallback = null;
-        }
-        releasePlayerOnly();
+        releasePlayer();
         if (webView != null) {
             webView.destroy();
             webView = null;
         }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onDestroy();
     }
 }
