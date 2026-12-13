@@ -4,10 +4,13 @@ package com.lt.mediaplayer;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
+import android.Manifest;
 import android.database.Cursor;
-import android.provider.OpenableColumns;
+import android.provider.MediaStore;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
@@ -16,18 +19,29 @@ import android.webkit.WebSettings;
 import android.webkit.JavascriptInterface;
 import android.view.WindowManager;
 import android.content.ClipData;
+import android.graphics.Bitmap;
+import android.util.Size;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
 
 public class MainActivity extends Activity {
+
     private static final int FILE_CHOOSER_REQUEST = 4102;
+    private static final int VIDEO_PERMISSION_REQUEST = 4103;
+
     private ValueCallback<Uri[]> filePathCallback;
     private WebView webView;
+    private boolean isLandscape = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setStatusBarColor(android.graphics.Color.rgb(16, 21, 37));
-        getWindow().setNavigationBarColor(android.graphics.Color.rgb(16, 21, 37));
+        getWindow().setStatusBarColor(android.graphics.Color.rgb(16,21,37));
+        getWindow().setNavigationBarColor(android.graphics.Color.rgb(16,21,37));
 
         webView = new WebView(this);
         setContentView(webView);
@@ -42,7 +56,6 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
 
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
-
         webView.setWebViewClient(new WebViewClient());
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -59,10 +72,10 @@ public class MainActivity extends Activity {
                 filePathCallback = callback;
 
                 String mimeType = "*/*";
-                String[] acceptTypes = params.getAcceptTypes();
+                String[] types = params.getAcceptTypes();
 
-                if (acceptTypes != null) {
-                    for (String type : acceptTypes) {
+                if (types != null) {
+                    for (String type : types) {
                         if (type != null && type.contains("video")) {
                             mimeType = "video/*";
                             break;
@@ -90,14 +103,163 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.setBackgroundColor(android.graphics.Color.rgb(16, 21, 37));
+        webView.setBackgroundColor(android.graphics.Color.rgb(16,21,37));
         webView.loadUrl("file:///android_asset/index.html");
+
+        requestVideoPermission();
+    }
+
+    private void requestVideoPermission() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    != PackageManager.PERMISSION_GRANTED) {
+
+                requestPermissions(new String[]{
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                }, VIDEO_PERMISSION_REQUEST);
+            }
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    != PackageManager.PERMISSION_GRANTED) {
+
+                requestPermissions(new String[]{
+                    Manifest.permission.READ_MEDIA_VIDEO
+                }, VIDEO_PERMISSION_REQUEST);
+            }
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    != PackageManager.PERMISSION_GRANTED) {
+
+                requestPermissions(new String[]{
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                }, VIDEO_PERMISSION_REQUEST);
+            }
+        }
+    }
+
+    private boolean hasVideoPermission() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    == PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                    == PackageManager.PERMISSION_GRANTED;
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    == PackageManager.PERMISSION_GRANTED;
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
     }
 
     private class AndroidBridge {
+
+        @JavascriptInterface
+        public String getVideosJson() {
+            if (!hasVideoPermission()) {
+                return "[]";
+            }
+
+            JSONArray list = new JSONArray();
+            Cursor cursor = null;
+
+            try {
+                String[] projection = {
+                    MediaStore.Video.Media._ID,
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.DURATION
+                };
+
+                cursor = getContentResolver().query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    MediaStore.Video.Media.DATE_ADDED + " DESC"
+                );
+
+                if (cursor != null) {
+                    int idColumn = cursor.getColumnIndexOrThrow(
+                        MediaStore.Video.Media._ID);
+                    int nameColumn = cursor.getColumnIndexOrThrow(
+                        MediaStore.Video.Media.DISPLAY_NAME);
+                    int durationColumn = cursor.getColumnIndexOrThrow(
+                        MediaStore.Video.Media.DURATION);
+
+                    while (cursor.moveToNext()) {
+                        long id = cursor.getLong(idColumn);
+                        String name = cursor.getString(nameColumn);
+                        long duration = cursor.getLong(durationColumn);
+
+                        Uri videoUri = Uri.withAppendedPath(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            String.valueOf(id)
+                        );
+
+                        JSONObject item = new JSONObject();
+                        item.put("name", name);
+                        item.put("uri", videoUri.toString());
+                        item.put("duration", duration);
+                        item.put("thumbnail", getThumbnail(id));
+
+                        list.put(item);
+                    }
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+
+            return list.toString();
+        }
+
+        private String getThumbnail(long id) {
+            Bitmap bitmap = null;
+
+            try {
+                Uri uri = Uri.withAppendedPath(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    String.valueOf(id)
+                );
+
+                if (Build.VERSION.SDK_INT >= 29) {
+                    bitmap = getContentResolver().loadThumbnail(
+                        uri, new Size(240, 135), null);
+                } else {
+                    bitmap = MediaStore.Video.Thumbnails.getThumbnail(
+                        getContentResolver(),
+                        id,
+                        MediaStore.Video.Thumbnails.MINI_KIND,
+                        null
+                    );
+                }
+
+                if (bitmap == null) return "";
+
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 65, output);
+
+                return "data:image/jpeg;base64," +
+                    android.util.Base64.encodeToString(
+                        output.toByteArray(),
+                        android.util.Base64.NO_WRAP
+                    );
+
+            } catch (Exception e) {
+                return "";
+            } finally {
+                if (bitmap != null) bitmap.recycle();
+            }
+        }
+
         @JavascriptInterface
         public void setLandscape(final boolean enabled) {
             runOnUiThread(() -> {
+                isLandscape = enabled;
+
                 setRequestedOrientation(
                     enabled
                         ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -106,14 +268,28 @@ public class MainActivity extends Activity {
 
                 if (enabled) {
                     getWindow().addFlags(
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN
-                    );
+                        WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 } else {
                     getWindow().clearFlags(
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN
-                    );
+                        WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 }
             });
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode,
+            String[] permissions,
+            int[] grantResults) {
+
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == VIDEO_PERMISSION_REQUEST && webView != null) {
+            webView.post(() -> webView.evaluateJavascript(
+                "if(window.loadDeviceVideos){window.loadDeviceVideos();}",
+                null
+            ));
         }
     }
 
@@ -145,15 +321,20 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null) {
-            webView.evaluateJavascript(
-                "if(window.exitPlayerZoom){window.exitPlayerZoom();}",
-                null
-            );
+        if (isLandscape) {
+            isLandscape = false;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "if(window.exitPlayerZoom){window.exitPlayerZoom();}",
+                    null
+                );
+            }
+            return;
         }
 
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         super.onBackPressed();
     }
 
