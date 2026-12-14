@@ -4,9 +4,9 @@
 
     <application
         android:allowBackup="true"
+        android:label="LT Media Player"
         android:icon="@mipmap/icons"
         android:roundIcon="@mipmap/icons"
-        android:label="LT Media Player"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar">
 
