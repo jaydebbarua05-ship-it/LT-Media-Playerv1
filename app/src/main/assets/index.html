@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="hi">
 <head>
@@ -9,13 +10,15 @@
 <style>
 *{box-sizing:border-box}
 
-body{
+html,body{
  margin:0;
- min-height:100vh;
+ min-height:100%;
  background:#101525;
- color:#fff;
+ color:white;
  font-family:Arial,sans-serif;
 }
+
+body{overflow-x:hidden}
 
 header{
  padding:25px 18px;
@@ -31,7 +34,11 @@ header p{
  font-size:13px;
 }
 
-main{padding:22px 16px 30px}
+main{
+ padding:22px 16px 30px;
+ max-width:700px;
+ margin:auto;
+}
 
 .choices{
  display:grid;
@@ -82,17 +89,39 @@ main{padding:22px 16px 30px}
 .player{
  width:100%;
  margin-top:12px;
+ background:#000;
+ border-radius:12px;
+ overflow:hidden;
 }
 
 video,audio{
  width:100%;
  display:block;
- border-radius:12px;
  background:#000;
 }
 
 video{
  max-height:60vh;
+ object-fit:contain;
+}
+
+/* Native video fullscreen */
+video:fullscreen,
+video:-webkit-full-screen{
+ width:100%;
+ height:100%;
+ max-height:none;
+ object-fit:contain;
+ background:#000;
+ border-radius:0;
+}
+
+.player:fullscreen,
+.player:-webkit-full-screen{
+ width:100%;
+ height:100%;
+ background:#000;
+ border-radius:0;
 }
 
 /* File inputs */
@@ -103,6 +132,54 @@ video{
  opacity:0.01;
  overflow:hidden;
  left:-100px;
+}
+
+/* Fullscreen layout */
+body.video-landscape{
+ background:#000;
+ overflow:hidden;
+}
+
+body.video-landscape header,
+body.video-landscape main>.choices,
+body.video-landscape main>#status,
+body.video-landscape main>.hint{
+ display:none!important;
+}
+
+body.video-landscape main{
+ position:fixed;
+ inset:0;
+ width:100%;
+ height:100%;
+ max-width:none;
+ margin:0;
+ padding:0;
+ z-index:99999;
+}
+
+body.video-landscape .player{
+ position:absolute;
+ inset:0;
+ width:100%;
+ height:100%;
+ margin:0;
+ border-radius:0;
+ background:#000;
+}
+
+body.video-landscape video{
+ display:block!important;
+ width:100vw;
+ height:100vh;
+ max-height:none;
+ object-fit:contain;
+ border-radius:0;
+}
+
+html:has(video:fullscreen),
+html:has(video:-webkit-full-screen){
+ background:#000;
 }
 
 audio{
@@ -121,171 +198,329 @@ audio{
 
 <main>
 
- <div class="choices">
-  <button class="choice" id="videoButton" type="button">
-   <span class="symbol">▶</span>
-   <span>Videos</span>
-  </button>
+<div class="choices">
+ <button class="choice" id="videoButton" type="button">
+  <span class="symbol">▶</span>
+  <span>Videos</span>
+ </button>
 
-  <button class="choice" id="audioButton" type="button">
-   <span class="symbol">♫</span>
-   <span>MP3 Music</span>
-  </button>
- </div>
+ <button class="choice" id="audioButton" type="button">
+  <span class="symbol">♫</span>
+  <span>MP3 Music</span>
+ </button>
+</div>
 
- <input class="file-input" id="videoPicker"
- type="file" accept="video/*">
+<input class="file-input" id="videoPicker" type="file" accept="video/*">
 
- <input class="file-input" id="audioPicker"
- type="file"
+<input class="file-input" id="audioPicker" type="file"
  accept="audio/*,audio/mpeg,audio/mp3,.mp3,.m4a,.aac,.wav,.ogg">
 
- <div id="status">
-  वीडियो या MP3 चुनने के लिए ऊपर बटन दबाएँ।
- </div>
+<div id="status">
+ वीडियो या MP3 चुनने के लिए ऊपर बटन दबाएँ।
+</div>
 
- <div class="player">
+<div class="player" id="player">
 
-  <video id="videoPlayer" controls
+ <video
+  id="videoPlayer"
+  controls
+  playsinline
+  webkit-playsinline
+  controlslist="nodownload"
   preload="metadata"
-  style="display:none"></video>
+  style="display:none">
+ </video>
 
-  <audio id="audioPlayer" controls
-  preload="metadata"
-  style="display:none"></audio>
+ <audio
+  id="audioPlayer"
+  controls
+  style="display:none">
+ </audio>
 
- </div>
+</div>
 
- <div class="hint" id="hint">
-  फाइल चुनते ही प्लेयर अपने-आप चलाने की कोशिश करेगा।
- </div>
+<div class="hint" id="hint">
+ फाइल चुनते ही प्लेयर अपने-आप चलाने की कोशिश करेगा।
+</div>
 
 </main>
 
 <script>
 (() => {
 
- const videoPicker=document.getElementById('videoPicker');
- const audioPicker=document.getElementById('audioPicker');
- const videoPlayer=document.getElementById('videoPlayer');
- const audioPlayer=document.getElementById('audioPlayer');
- const status=document.getElementById('status');
- const hint=document.getElementById('hint');
+const videoPicker=document.getElementById('videoPicker');
+const audioPicker=document.getElementById('audioPicker');
 
- let activeUrl=null;
+const videoPlayer=document.getElementById('videoPlayer');
+const audioPlayer=document.getElementById('audioPlayer');
 
- document.getElementById('videoButton').addEventListener('click',()=>{
-  status.textContent='वीडियो गैलरी खुल रही है…';
-  videoPicker.click();
- });
+const status=document.getElementById('status');
+const hint=document.getElementById('hint');
 
- document.getElementById('audioButton').addEventListener('click',()=>{
-  status.textContent='MP3 / ऑडियो गैलरी खुल रही है…';
-  audioPicker.click();
- });
+let activeUrl=null;
+let orientationLocked=false;
+let zoomMode=false;
 
- function releaseOldFile(){
+/* FULLSCREEN STATE */
 
-  if(activeUrl){
-   URL.revokeObjectURL(activeUrl);
-   activeUrl=null;
-  }
+function enterVideoFullscreen(){
 
-  videoPlayer.pause();
-  audioPlayer.pause();
+ if(zoomMode)return;
 
-  videoPlayer.removeAttribute('src');
-  audioPlayer.removeAttribute('src');
+ zoomMode=true;
+ document.body.classList.add('video-landscape');
 
-  videoPlayer.load();
-  audioPlayer.load();
+ if(window.AndroidBridge &&
+    typeof window.AndroidBridge.setLandscape==="function"){
 
-  videoPlayer.style.display='none';
-  audioPlayer.style.display='none';
+  try{
+   window.AndroidBridge.setLandscape(true);
+  }catch(e){}
+
+ }else{
+
+  try{
+   if(window.screen.orientation &&
+      window.screen.orientation.lock){
+
+    window.screen.orientation.lock("landscape")
+    .then(()=>{
+     orientationLocked=true;
+    })
+    .catch(()=>{});
+
+   }
+  }catch(e){}
+ }
+}
+
+function exitVideoFullscreen(){
+
+ if(!zoomMode)return;
+
+ zoomMode=false;
+ document.body.classList.remove('video-landscape');
+
+ if(window.AndroidBridge &&
+    typeof window.AndroidBridge.setLandscape==="function"){
+
+  try{
+   window.AndroidBridge.setLandscape(false);
+  }catch(e){}
+
  }
 
- // VIDEO FILE
- videoPicker.addEventListener('change',()=>{
+ try{
+  if(orientationLocked &&
+     window.screen.orientation &&
+     window.screen.orientation.unlock){
 
-  const file=videoPicker.files && videoPicker.files[0];
-  videoPicker.value='';
-
-  if(!file){
-   status.textContent='कोई वीडियो नहीं चुना गया।';
-   return;
+   window.screen.orientation.unlock();
   }
+ }catch(e){}
 
-  releaseOldFile();
+ orientationLocked=false;
+}
 
-  activeUrl=URL.createObjectURL(file);
+/* DETECT NATIVE VIDEO FULLSCREEN */
 
-  videoPlayer.src=activeUrl;
-  videoPlayer.style.display='block';
-  hint.style.display='none';
+function checkFullscreen(){
 
-  status.textContent='वीडियो: '+file.name;
+ const isFullscreen=
+  document.fullscreenElement===videoPlayer ||
+  document.webkitFullscreenElement===videoPlayer ||
+  videoPlayer.webkitDisplayingFullscreen===true;
 
-  videoPlayer.load();
+ if(isFullscreen){
 
-  const p=videoPlayer.play();
+  enterVideoFullscreen();
 
-  if(p && p.catch){
-   p.catch(()=>{
-    status.textContent='वीडियो तैयार है। चलाने के लिए ▶ दबाएँ।';
-   });
-  }
- });
+ }else if(zoomMode){
 
- // MP3 / AUDIO FILE
- audioPicker.addEventListener('change',()=>{
+  exitVideoFullscreen();
+ }
+}
 
-  const file=audioPicker.files && audioPicker.files[0];
-  audioPicker.value='';
+document.addEventListener(
+ 'fullscreenchange',
+ checkFullscreen
+);
 
-  if(!file){
-   status.textContent='कोई MP3 नहीं चुना गया।';
-   return;
-  }
+document.addEventListener(
+ 'webkitfullscreenchange',
+ checkFullscreen
+);
 
-  releaseOldFile();
+videoPlayer.addEventListener(
+ 'webkitbeginfullscreen',
+ ()=>{
+  enterVideoFullscreen();
+ }
+);
 
-  activeUrl=URL.createObjectURL(file);
+videoPlayer.addEventListener(
+ 'webkitendfullscreen',
+ ()=>{
+  exitVideoFullscreen();
+ }
+);
 
-  audioPlayer.src=activeUrl;
-  audioPlayer.style.display='block';
-  hint.style.display='none';
+/* ANDROID CALLBACK */
 
-  status.textContent='ऑडियो: '+file.name;
+window.exitZoomFromAndroid=()=>{
+ exitVideoFullscreen();
+};
 
-  audioPlayer.load();
+/* FILE CLEANUP */
 
-  const p=audioPlayer.play();
+function releaseOldFile(){
 
-  if(p && p.catch){
-   p.catch(()=>{
-    status.textContent='ऑडियो तैयार है। चलाने के लिए ▶ दबाएँ।';
-   });
-  }
- });
+ if(activeUrl){
+  URL.revokeObjectURL(activeUrl);
+  activeUrl=null;
+ }
 
- audioPlayer.addEventListener('error',()=>{
-  if(audioPlayer.style.display==='block'){
-   status.textContent='यह ऑडियो फाइल इस डिवाइस पर समर्थित नहीं है। दूसरी MP3 चुनें।';
-  }
- });
+ videoPlayer.pause();
+ audioPlayer.pause();
 
- videoPlayer.addEventListener('error',()=>{
-  if(videoPlayer.style.display==='block'){
-   status.textContent='वीडियो फाइल नहीं चल सकी। दूसरी फाइल चुनें।';
-  }
- });
+ videoPlayer.removeAttribute('src');
+ audioPlayer.removeAttribute('src');
 
- window.addEventListener('pagehide',()=>{
-  if(activeUrl){
-   URL.revokeObjectURL(activeUrl);
-   activeUrl=null;
-  }
- });
+ videoPlayer.load();
+ audioPlayer.load();
+
+ exitVideoFullscreen();
+
+ videoPlayer.style.display='none';
+ audioPlayer.style.display='none';
+}
+
+/* VIDEO BUTTON */
+
+document.getElementById('videoButton')
+.addEventListener('click',()=>{
+
+ status.textContent='वीडियो गैलरी खुल रही है…';
+ videoPicker.click();
+
+});
+
+/* AUDIO BUTTON */
+
+document.getElementById('audioButton')
+.addEventListener('click',()=>{
+
+ status.textContent='MP3 / ऑडियो गैलरी खुल रही है…';
+ audioPicker.click();
+
+});
+
+/* VIDEO FILE */
+
+videoPicker.addEventListener('change',()=>{
+
+ const file=videoPicker.files && videoPicker.files[0];
+
+ videoPicker.value='';
+
+ if(!file){
+  status.textContent='कोई वीडियो नहीं चुना गया।';
+  return;
+ }
+
+ releaseOldFile();
+
+ activeUrl=URL.createObjectURL(file);
+
+ videoPlayer.src=activeUrl;
+ videoPlayer.style.display='block';
+
+ hint.style.display='none';
+
+ status.textContent='वीडियो: '+file.name;
+
+ videoPlayer.load();
+
+ const p=videoPlayer.play();
+
+ if(p && p.catch){
+  p.catch(()=>{
+   status.textContent=
+   'वीडियो तैयार है। चलाने के लिए प्लेयर का ▶ दबाएँ।';
+  });
+ }
+
+});
+
+/* AUDIO FILE */
+
+audioPicker.addEventListener('change',()=>{
+
+ const file=audioPicker.files && audioPicker.files[0];
+
+ audioPicker.value='';
+
+ if(!file){
+  status.textContent='कोई MP3 नहीं चुना गया।';
+  return;
+ }
+
+ releaseOldFile();
+
+ activeUrl=URL.createObjectURL(file);
+
+ audioPlayer.src=activeUrl;
+ audioPlayer.style.display='block';
+
+ hint.style.display='none';
+
+ status.textContent='ऑडियो: '+file.name;
+
+ audioPlayer.load();
+
+ const p=audioPlayer.play();
+
+ if(p && p.catch){
+  p.catch(()=>{
+   status.textContent=
+   'ऑडियो तैयार है। चलाने के लिए प्लेयर का ▶ दबाएँ।';
+  });
+ }
+
+});
+
+/* AUDIO ERROR */
+
+audioPlayer.addEventListener('error',()=>{
+
+ if(audioPlayer.style.display==='block'){
+  status.textContent=
+  'यह ऑडियो फाइल इस डिवाइस पर समर्थित नहीं है। दूसरी MP3 चुनें।';
+ }
+
+});
+
+/* VIDEO ERROR */
+
+videoPlayer.addEventListener('error',()=>{
+
+ if(videoPlayer.style.display==='block'){
+  status.textContent=
+  'वीडियो फाइल नहीं चल पाई। दूसरा फॉर्मेट आजमाएँ।';
+ }
+
+});
+
+/* PAGE CLEANUP */
+
+window.addEventListener('pagehide',()=>{
+
+ if(activeUrl){
+  URL.revokeObjectURL(activeUrl);
+  activeUrl=null;
+ }
+
+});
 
 })();
 </script>
